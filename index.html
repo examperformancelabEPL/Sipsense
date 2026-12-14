@@ -3130,4 +3130,65 @@ function openWaUrl(btn) {
     <button class="btn ghost" id="dayConfirmPause" style="margin:0;flex:0 1 auto;">Pause</button>
   </div>
 </div>
+<script>
+// Monthly WhatsApp queue. Keep other screens and the ledger generator independent.
+(function(){
+ const el=id=>document.getElementById(id), norm=v=>String(v||'').trim().toLowerCase();
+ const original=el('sendwa').querySelector('.card'), card=document.createElement('div');card.className='card';original.before(card);const extra=document.createElement('details');extra.innerHTML='<summary>Original single message and search</summary>';original.before(extra);extra.append(original);
+ card.innerHTML='<h2>Send WhatsApp Message</h2><label>Billing month <input type="month" id="bMonth"></label><details><summary>Custom dates</summary><input type="date" id="bFrom"> to <input type="date" id="bTo"></details><p id="bCount"></p><div class="small">Progress is saved in this browser only. Bill Sent does not record payment.</div><p>All customers</p><select id="bList" style="width:100%"></select><div class="btnrow"><button id="bNext" class="btn secondary">Next Pending</button><button id="bUndo" class="btn ghost">Return to Pending</button></div><p id="bStatus"></p><div id="bMessages"><h3>1 · Payment details</h3><div class="preview" style="white-space:pre-wrap" id="bFirst"></div><button class="btn primary" style="background:#12864a" id="bSend1"></button> <button class="btn ghost" id="bCopy1">Copy Message 1</button><h3>2 · Detailed bill</h3><div class="preview" style="white-space:pre-wrap" id="bSecond"></div><button class="btn primary" style="background:#12864a" id="bSend2">Send Detailed Bill</button> <button class="btn ghost" id="bCopy2">Copy Message 2</button><p>Confirm after sending both messages in WhatsApp.</p><button class="btn primary" id="bDone">✓ Bill Sent &amp; Next Customer</button></div><button class="btn ghost" id="bSkip">Skip Customer</button>';
+ let list=[], current, key, missing, start, end;
+ const month=el('bMonth'), menu=el('bList'), now=new Date();
+ month.value=new Date(Date.UTC(now.getFullYear(),now.getMonth()-1,1)).toISOString().slice(0,7);
+ function load(){
+  if(month.value){const [y,m]=month.value.split('-').map(Number);el('bFrom').value=month.value+'-01';el('bTo').value=month.value+'-'+new Date(y,m,0).getDate();}
+  start=el('bFrom').value;end=el('bTo').value;
+  menu.replaceChildren();list=[];missing=0;show();
+  if(!start||!end||start>end){el('bStatus').textContent='Choose valid dates.';return;}
+  key='ss_bill_'+start+'_'+end;
+  let saved;try{saved=JSON.parse(localStorage.getItem(key)||'{}');}catch(e){el('bStatus').textContent='Unable to read progress.';return;}
+  const aliases=new Map();
+  list=customers.map(c=>{
+   const name=c.display||c.customer_name||c.searchable,id=JSON.stringify([c.searchable,name,c.contact]);
+   const item={c,name,id,rows:[],status:saved[id]||'Pending'};
+   for(const k of new Set([c.searchable,name,c.customer_name].map(norm).filter(Boolean))){if(!aliases.has(k))aliases.set(k,[]);aliases.get(k).push(item);}
+   return item;
+  });
+  for(const e of entries){if(e.date<start||e.date>end)continue;
+   const a=aliases.get(norm(e.searchable))||aliases.get(norm(e.customer));
+   if(a&&a.length===1)a[0].rows.push(e);else{missing++;if(a)a.forEach(x=>x.review=true);}
+  }
+  list.sort((a,b)=>Number(!!b.rows.length)-Number(!!a.rows.length)||String(a.name).localeCompare(b.name));next();
+ }
+ function next(){show(list.find(x=>x.status==='Pending')||list.find(x=>x.status==='Skipped'));}
+ function show(x){
+  current=x;menu.replaceChildren();const count={Sent:0,Skipped:0,Pending:0};
+  list.forEach((v,i)=>{count[v.status]++;menu.add(new Option(v.status+' · '+v.name+(v.review?' · Review':v.rows.length?'':' · No entries'),i));});
+  menu.selectedIndex=list.indexOf(x);
+  el('bCount').textContent=(x?'Customer '+(menu.selectedIndex+1)+' of ':'Total ')+list.length+' · Sent '+count.Sent+' · Pending '+count.Pending+' · Skipped '+count.Skipped+(missing?' · Review '+missing+' unmatched entries':'');
+  el('bMessages').hidden=true;el('bSkip').disabled=!x||x.status==='Sent';el('bUndo').disabled=!x||x.status==='Pending';
+  const status=el('bStatus');
+  if(!x){status.textContent=missing?'Review unmatched entries.':list.length?'All bills marked sent.':'No customers loaded.';return;}
+  if(x.review||!x.rows.length){status.textContent=x.review?'Check ambiguous entries before billing.':'No entries in this period. Skip to keep for review.';return;}
+  const rate=Number(x.c.price_per_bottle??140),rows=x.rows.sort((a,b)=>a.date.localeCompare(b.date));
+  const bottles=rows.reduce((n,e)=>n+Number(e.given||0),0),paid=rows.reduce((n,e)=>n+Number(e.cash||0),0),total=rate*bottles,due=total-paid;
+  if(!Number.isFinite(due)){status.textContent='Review rate and entries.';return;}
+  const nov=start==='2026-11-01'&&end==='2026-11-30',rs=n=>'Rs '+n.toLocaleString(),nl='\n';
+  el('bFirst').textContent=['Dear Customer,',nov?'We sincerely apologise for the delay in sending your bill this month.':'',nov?'Going forward, our billing cycle will be from the 1st to the last day of every month.':'',due>0?'Kindly transfer your payment to the following account:':'No payment is due for this period.',due>0?'*Account Title: Athar Abbas Zaidi*\n*Account Number: 0332 485 4062*\n*Bank: Easypaisa*':'',due>0?'Please share the payment screenshot once transferred.':'','Your detailed bill will follow in the next message.','Thank you for your continued support. 💙','*Team SipSense*'].filter(Boolean).join(nl+nl);
+  el('bSend1').textContent=nov?(due>0?'Send Apology & Payment Details':'Send Apology'):(due>0?'Send Payment Details':'Send Introduction');
+  el('bSecond').textContent=['💧 *SipSense Water Delivery Details*','','*Customer Name: '+x.name+'*','*Period: '+prettyDate(start)+' – '+prettyDate(end)+'*','',...rows.map(e=>prettyDate(e.date)+' '+(e.time||'')+' – '+(e.given||0)+' Bottles'+(Number(e.cash)>0?' – Paid '+rs(Number(e.cash)):'')),'','*Total Bottles: '+bottles+'*','*Rate Per Bottle: '+rs(rate)+'*','*Total Amount: '+rs(total)+'*','*Amount Received: '+rs(paid)+'*','*Balance Due: '+rs(Math.max(due,0))+'*',due<0?'Credit this period: '+rs(-due):'','*Team SipSense*'].join(nl);
+  status.textContent=x.status+' · '+(x.c.contact||'No phone saved. Use Copy.');el('bDone').disabled=x.status==='Sent';el('bMessages').hidden=false;
+ }
+ function mark(status){if(!current)return;
+  try{const saved=JSON.parse(localStorage.getItem(key)||'{}');saved[current.id]=status;localStorage.setItem(key,JSON.stringify(saved));}catch(e){alert('Could not save billing progress.');return;}
+  current.status=status;if(status==='Pending')return show(current);if(status==='Skipped')list.push(list.splice(list.indexOf(current),1)[0]);next();
+ }
+ for(const [number,id] of [[1,'bFirst'],[2,'bSecond']]){
+  el('bSend'+number).onclick=()=>{if(current.status==='Sent'&&!confirm('Already marked sent. Open again?'))return;const url=waUrl(current.c.contact,el(id).textContent);if(url)window.open(url,'_blank','noopener');else alert('No phone saved. Use Copy.');};
+  el('bCopy'+number).onclick=async()=>{try{await navigator.clipboard.writeText(el(id).textContent);alert('Copied!');}catch(e){alert('Select and copy the preview manually.');}};
+ }
+ menu.onchange=()=>show(list[menu.selectedIndex]);month.onchange=load;el('bFrom').onchange=el('bTo').onchange=()=>{month.value='';load();};
+ el('bNext').onclick=next;el('bDone').onclick=()=>mark('Sent');el('bSkip').onclick=()=>mark('Skipped');el('bUndo').onclick=()=>mark('Pending');
+ document.querySelector('[data-tab="sendwa"]').addEventListener('click',load);load();
+})();
+</script>
 </body></html>
